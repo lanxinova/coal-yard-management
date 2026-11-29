@@ -107,3 +107,68 @@ def test_approval_rechecks_inventory_without_writing_on_failure(operator, monkey
         out = db.get(StockOut, created['id'])
         assert out.status == StockOutStatus.PENDING_APPROVAL
         assert out.approver is None
+
+
+def setup_stocktake(operator, actual):
+    from app.models.stock_in import StockIn
+    with operator.factory() as db:
+        yard_id = db.get(StockIn, operator.in_id).yard_id
+        db.query(User).filter_by(username='viewer-test').one().role = UserRole.ADMIN
+        db.commit()
+    body = {'yard_id': yard_id, 'actual_inventory': actual, 'measured_at': '2026-10-28T08:00:00'}
+    response = operator.client.post('/api/stocktake', json=body, headers=operator.headers)
+    assert response.status_code == 200, response.text
+    return yard_id, f"/api/stocktake/{response.json()['data']['id']}/approve"
+
+
+def test_equal_total_after_movements_invalidates_stocktake(operator):
+    yard_id, path = setup_stocktake(operator, 6)
+    common = {'yard_id': yard_id, 'quantity': 1, 'coal_type': 'coal'}
+    for route, fields in [('stock-in', {'stocked_at': '2026-10-29T08:00:00'}),
+                          ('stock-out', {'delivered_at': '2026-10-29T08:00:00', 'destination': '模拟'})]:
+        response = operator.client.post('/api/' + route, json={**common, **fields}, headers=operator.headers)
+        assert response.status_code == 200, response.text
+    assert operator.client.post(path, json={'approved': True}, headers=operator.headers).status_code == 409
+
+
+def test_concurrent_stocktake_conserves_smallest_unit(operator):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.models.stock_in import StockIn
+    from datetime import datetime
+    with operator.factory() as db:
+        first = db.get(StockIn, operator.in_id)
+        db.add(StockIn(stockin_no='IN-2', yard_id=first.yard_id, coal_type='coal',
+                       quantity=7, remaining_quantity=7, stocked_at=datetime(2026, 10, 28)))
+        db.commit()
+    _, path = setup_stocktake(operator, 0.001)
+    barrier = Barrier(2)
+
+    def approve(_):
+        barrier.wait(timeout=10)
+        return operator.client.post(path, json={'approved': True}, headers=operator.headers).status_code
+
+    with ThreadPoolExecutor(2) as workers:
+        assert sorted(workers.map(approve, range(2))) == [200, 400]
+    with operator.factory() as db:
+        assert [b.remaining_quantity for b in db.query(StockIn).order_by(StockIn.id)] == [0.001, 0]
+
+
+def test_concurrent_dispatch_cannot_double_spend(operator):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.models.stock_in import StockIn
+    with operator.factory() as db:
+        yard_id = db.get(StockIn, operator.in_id).yard_id
+    barrier = Barrier(2)
+
+    def dispatch(_):
+        barrier.wait(timeout=10)
+        body = {'yard_id': yard_id, 'quantity': 6, 'coal_type': 'coal', 'destination': '模拟',
+                'delivered_at': '2026-10-29T08:00:00'}
+        return operator.client.post('/api/stock-out', json=body, headers=operator.headers).status_code
+
+    with ThreadPoolExecutor(2) as workers:
+        assert sorted(workers.map(dispatch, range(2))) == [200, 400]
+    with operator.factory() as db:
+        assert db.get(StockIn, operator.in_id).remaining_quantity == 1

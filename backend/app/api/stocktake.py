@@ -1,11 +1,14 @@
 """盘点 API"""
 from datetime import datetime
+from decimal import Decimal
+from app.services.inventory_quantity import stored_quantity
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.inventory_guard import lock_inventory, invalidate_baselines, StocktakeBaseline
 from app.api.deps import get_db, get_current_user, require_write, require_approver
 from app.models.stock_in import StockIn
 from app.models.stocktake import Stocktake, StocktakeStatus
@@ -26,10 +29,8 @@ def _enrich(s: Stocktake) -> dict:
 
 
 def _current_book_inventory(db: Session, yard_id: int) -> float:
-    inv = db.query(func.coalesce(func.sum(StockIn.remaining_quantity), 0)).filter(
-        StockIn.yard_id == yard_id
-    ).scalar() or 0
-    return float(inv)
+    rows = db.query(StockIn.remaining_quantity).filter_by(yard_id=yard_id)
+    return float(sum((stored_quantity(value) for value, in rows), Decimal(0)))
 
 
 @router.get("")
@@ -61,6 +62,7 @@ def create_stocktake(
     payload: StocktakeCreate, db: Session = Depends(get_db),
     current: User = Depends(require_write),
 ):
+    lock_inventory(db)
     yard = db.query(CoalYard).filter(CoalYard.id == payload.yard_id).first()
     if not yard:
         raise HTTPException(404, "堆区不存在")
@@ -83,6 +85,8 @@ def create_stocktake(
         status=StocktakeStatus.PENDING_APPROVAL,
     )
     db.add(record)
+    db.flush()
+    db.add(StocktakeBaseline(stocktake_id=record.id, yard_id=yard.id))
     db.commit()
     db.refresh(record)
     return api_response(message="盘点单已提交，待主管审批", data=_enrich(record))
@@ -102,6 +106,7 @@ def approve_stocktake(
     db: Session = Depends(get_db), current: User = Depends(require_approver),
 ):
     """审批盘点：通过则按差异比例调整堆区所有有剩余的批次（按比例缩放）。"""
+    lock_inventory(db)
     s = db.query(Stocktake).filter(Stocktake.id == stocktake_id).first()
     if not s:
         raise HTTPException(404, "盘点单不存在")
@@ -113,19 +118,32 @@ def approve_stocktake(
     s.approval_notes = payload.approval_notes
 
     if payload.approved:
-        # 按比例调整：以盘点时间点的账面为基准
-        if s.book_inventory > 0:
-            ratio = s.actual_inventory / s.book_inventory
-            batches = (
-                db.query(StockIn)
-                .filter(StockIn.yard_id == s.yard_id, StockIn.remaining_quantity > 0)
-                .all()
-            )
-            for b in batches:
-                b.remaining_quantity = round(b.remaining_quantity * ratio, 3)
+        if db.get(StocktakeBaseline, s.id) is None:
+            raise HTTPException(409, "库存已变化或缺少盘点基准，请重新盘点")
+        batches = db.query(StockIn).filter_by(yard_id=s.yard_id).order_by(StockIn.id).all()
+        weights = [int(stored_quantity(row.remaining_quantity) * 1000) for row in batches]
+        total = sum(weights)
+        target = int(stored_quantity(s.actual_inventory) * 1000)
+        if total != int(stored_quantity(s.book_inventory) * 1000):
+            raise HTTPException(409, "账面库存已变化，请重新盘点")
+        if target > 0 and total == 0:
+            raise HTTPException(409, "没有可分摊的批次，请核对入场记录")
+        if Decimal(str(s.actual_inventory)) > Decimal(str(s.yard.capacity)):
+            raise HTTPException(409, "实测库存超过堆区容量，请复核")
+        if total:
+            # Largest remainder allocation in integer kilograms, stable ties by batch ID.
+            shares = [divmod(target * weight, total) for weight in weights]
+            quantities = [whole for whole, remainder in shares]
+            residual = target - sum(quantities)
+            for index in sorted(range(len(shares)), key=lambda i: -shares[i][1])[:residual]:
+                quantities[index] += 1
+            for batch, quantity in zip(batches, quantities):
+                batch.remaining_quantity = quantity / 1000
+        invalidate_baselines(db, s.yard_id)
         s.status = StocktakeStatus.APPROVED
         msg = f"已审批，差异 {s.diff_quantity:+.1f} 吨已按比例调账"
     else:
+        db.query(StocktakeBaseline).filter_by(stocktake_id=s.id).delete()
         s.status = StocktakeStatus.REJECTED
         msg = "已驳回，差异未调账"
 

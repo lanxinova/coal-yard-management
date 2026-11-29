@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.inventory_guard import lock_inventory, invalidate_baselines
 from app.api.deps import get_db, get_current_user, require_write
 from app.models.stock_in import StockIn
 from app.models.yard import CoalYard, YardStatus
@@ -109,6 +110,7 @@ def create_stockin(
     payload: StockInCreate, db: Session = Depends(get_db),
     current: User = Depends(require_write),
 ):
+    lock_inventory(db)
     yard = db.query(CoalYard).filter(CoalYard.id == payload.yard_id).first()
     if not yard:
         raise HTTPException(404, "堆区不存在")
@@ -152,6 +154,7 @@ def create_stockin(
         quality_synced=quality_synced,
         **data,
     )
+    invalidate_baselines(db, yard.id)
     db.add(record)
     db.commit()
     db.refresh(record)
