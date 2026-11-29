@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.services.inventory_guard import lock_inventory
 from app.api.deps import get_db, get_current_user, require_write, require_approver
 from app.config import settings
 from app.models.yard import CoalYard, YardStatus
@@ -146,6 +147,7 @@ def update_yard(
     yard_id: int, payload: YardUpdate,
     db: Session = Depends(get_db), _: User = Depends(require_write),
 ):
+    lock_inventory(db)
     y = db.query(CoalYard).filter(CoalYard.id == yard_id).first()
     if not y:
         raise HTTPException(404, "堆区不存在")
@@ -161,6 +163,7 @@ def set_maintenance(
     yard_id: int, db: Session = Depends(get_db),
     _: User = Depends(require_approver),
 ):
+    lock_inventory(db)
     y = db.query(CoalYard).filter(CoalYard.id == yard_id).first()
     if not y:
         raise HTTPException(404, "堆区不存在")
@@ -176,6 +179,7 @@ def activate(
     yard_id: int, db: Session = Depends(get_db),
     _: User = Depends(require_approver),
 ):
+    lock_inventory(db)
     y = db.query(CoalYard).filter(CoalYard.id == yard_id).first()
     if not y:
         raise HTTPException(404, "堆区不存在")
@@ -191,14 +195,15 @@ def disable(
     yard_id: int, db: Session = Depends(get_db),
     _: User = Depends(require_approver),
 ):
+    lock_inventory(db)
     y = db.query(CoalYard).filter(CoalYard.id == yard_id).first()
     if not y:
         raise HTTPException(404, "堆区不存在")
     inv = db.query(func.coalesce(func.sum(StockIn.remaining_quantity), 0)).filter(
         StockIn.yard_id == y.id
     ).scalar() or 0
-    if inv > 0.1:
-        raise HTTPException(400, f"堆区尚有 {inv:.1f} 吨库存，请先清空")
+    if inv > 0:
+        raise HTTPException(400, f"堆区尚有 {inv:.3f} 吨库存，请先清空")
     y.status = YardStatus.DISABLED
     db.commit()
     return api_response(message="已停用")

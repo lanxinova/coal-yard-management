@@ -1,6 +1,7 @@
 """出场登记 API（FIFO 扣减 + 大额审批）"""
 import json
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
+from app.services.inventory_quantity import stored_quantity
 from datetime import datetime
 from typing import Optional
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Path
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.inventory_guard import lock_inventory, invalidate_baselines
 from app.api.deps import get_db, get_current_user, require_write, require_approver
 from app.config import settings
 from app.models.stock_in import StockIn
@@ -39,7 +41,7 @@ def _execute_fifo(db: Session, yard_id: int, quantity: float) -> list:
     for batch in batches:
         if need == 0:
             break
-        available = _stored_quantity(batch.remaining_quantity)
+        available = stored_quantity(batch.remaining_quantity)
         take = min(available, need)
         remaining = available - take
         batch.remaining_quantity = float(remaining)
@@ -48,22 +50,13 @@ def _execute_fifo(db: Session, yard_id: int, quantity: float) -> list:
                           "taken": float(take), "remaining_after": float(remaining)})
     if need != 0:
         raise HTTPException(409, "库存明细不足，出场未执行")
+    invalidate_baselines(db, yard_id)
     return breakdown
-
-
-def _stored_quantity(value):
-    try:
-        number = Decimal(str(value))
-        if not number.is_finite() or number < 0 or number % Decimal('0.001') != 0:
-            raise ValueError('库存数量不符合千分吨精度')
-        return number
-    except (ValueError, InvalidOperation) as exc:
-        raise HTTPException(409, "库存明细无效，需先核查") from exc
 
 
 def _available_inventory(db, yard_id):
     rows = db.query(StockIn.remaining_quantity).filter(StockIn.yard_id == yard_id).all()
-    return sum((_stored_quantity(row[0]) for row in rows), Decimal(0))
+    return sum((stored_quantity(row[0]) for row in rows), Decimal(0))
 
 
 @router.get("")
@@ -126,6 +119,7 @@ def create_stockout(
     payload: StockOutCreate, db: Session = Depends(get_db),
     current: User = Depends(require_write),
 ):
+    lock_inventory(db)
     yard = db.query(CoalYard).filter(CoalYard.id == payload.yard_id).first()
     if not yard:
         raise HTTPException(404, "堆区不存在")
@@ -178,6 +172,7 @@ def approve_stockout(
     db: Session = Depends(get_db), current: User = Depends(require_approver),
 ):
     """主管审批大额出场。通过则执行 FIFO 扣减；拒绝则保留记录不扣减。"""
+    lock_inventory(db)
     s = db.query(StockOut).filter(StockOut.id == stockout_id).first()
     if not s:
         raise HTTPException(404, "出场记录不存在")
@@ -191,7 +186,7 @@ def approve_stockout(
     if payload.approved:
         # 复核库存（审批时点）
         current_inv = _available_inventory(db, s.yard_id)
-        if _stored_quantity(s.quantity) <= 0 or _stored_quantity(s.quantity) > current_inv:
+        if stored_quantity(s.quantity) <= 0 or stored_quantity(s.quantity) > current_inv:
             raise HTTPException(400, f"审批时库存不足或数量无效（剩 {current_inv:.3f} 吨）")
         breakdown = _execute_fifo(db, s.yard_id, s.quantity)
         s.fifo_breakdown = json.dumps(breakdown, ensure_ascii=False)

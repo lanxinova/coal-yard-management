@@ -1,11 +1,14 @@
 """入场登记 API"""
 from datetime import datetime
+from decimal import Decimal
+from app.services.inventory_quantity import stored_quantity
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.inventory_guard import lock_inventory, invalidate_baselines
 from app.api.deps import get_db, get_current_user, require_write
 from app.models.stock_in import StockIn
 from app.models.yard import CoalYard, YardStatus
@@ -109,6 +112,7 @@ def create_stockin(
     payload: StockInCreate, db: Session = Depends(get_db),
     current: User = Depends(require_write),
 ):
+    lock_inventory(db)
     yard = db.query(CoalYard).filter(CoalYard.id == payload.yard_id).first()
     if not yard:
         raise HTTPException(404, "堆区不存在")
@@ -118,11 +122,10 @@ def create_stockin(
         raise HTTPException(400, f"堆区设计煤种为 {yard.designated_coal_type}，与入场煤种 {payload.coal_type} 不符")
 
     # 容量校验
-    current_inv = db.query(func.coalesce(func.sum(StockIn.remaining_quantity), 0)).filter(
-        StockIn.yard_id == yard.id
-    ).scalar() or 0
-    remaining_capacity = yard.capacity - current_inv
-    if payload.quantity > remaining_capacity:
+    balances = db.query(StockIn.remaining_quantity).filter_by(yard_id=yard.id)
+    current_inv = sum((stored_quantity(value) for value, in balances), Decimal(0))
+    remaining_capacity = Decimal(str(yard.capacity)) - current_inv
+    if Decimal(str(payload.quantity)) > remaining_capacity:
         raise HTTPException(400, f"超出堆区剩余容量（剩 {remaining_capacity:.1f} 吨）")
 
     # 集成：如填了订单号，尝试拉煤质数据
@@ -152,6 +155,7 @@ def create_stockin(
         quality_synced=quality_synced,
         **data,
     )
+    invalidate_baselines(db, yard.id)
     db.add(record)
     db.commit()
     db.refresh(record)
