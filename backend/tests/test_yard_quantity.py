@@ -172,3 +172,37 @@ def test_concurrent_dispatch_cannot_double_spend(operator):
         assert sorted(workers.map(dispatch, range(2))) == [200, 400]
     with operator.factory() as db:
         assert db.get(StockIn, operator.in_id).remaining_quantity == 1
+
+
+def test_concurrent_receipt_and_stocktake_preserve_receipt(operator):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from app.models.stock_in import StockIn
+    yard_id, path = setup_stocktake(operator, 6)
+    barrier = Barrier(2)
+    receipt = {'yard_id': yard_id, 'quantity': 2, 'coal_type': 'coal',
+               'stocked_at': '2026-10-29T08:00:00'}
+
+    def post(route, body):
+        barrier.wait(timeout=10)
+        return operator.client.post(route, json=body, headers=operator.headers).status_code
+
+    with ThreadPoolExecutor(2) as workers:
+        approval = workers.submit(post, path, {'approved': True})
+        incoming = workers.submit(post, '/api/stock-in', receipt)
+        assert incoming.result() == 200
+        status = approval.result()
+    assert status in (200, 409)
+    with operator.factory() as db:
+        balances = [b.remaining_quantity for b in db.query(StockIn).order_by(StockIn.id)]
+        assert balances == ([6, 2] if status == 200 else [7, 2])
+
+
+def test_historical_pending_stocktake_requires_recount(operator):
+    from app.services.inventory_guard import StocktakeBaseline
+    _, path = setup_stocktake(operator, 6)
+    with operator.factory() as db:
+        db.query(StocktakeBaseline).delete()
+        db.commit()
+    assert operator.client.post(path, json={'approved': True}, headers=operator.headers).status_code == 409
+    assert operator.client.post(path, json={'approved': False}, headers=operator.headers).status_code == 200

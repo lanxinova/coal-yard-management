@@ -1,5 +1,7 @@
 """入场登记 API"""
 from datetime import datetime
+from decimal import Decimal
+from app.services.inventory_quantity import stored_quantity
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -120,11 +122,10 @@ def create_stockin(
         raise HTTPException(400, f"堆区设计煤种为 {yard.designated_coal_type}，与入场煤种 {payload.coal_type} 不符")
 
     # 容量校验
-    current_inv = db.query(func.coalesce(func.sum(StockIn.remaining_quantity), 0)).filter(
-        StockIn.yard_id == yard.id
-    ).scalar() or 0
-    remaining_capacity = yard.capacity - current_inv
-    if payload.quantity > remaining_capacity:
+    balances = db.query(StockIn.remaining_quantity).filter_by(yard_id=yard.id)
+    current_inv = sum((stored_quantity(value) for value, in balances), Decimal(0))
+    remaining_capacity = Decimal(str(yard.capacity)) - current_inv
+    if Decimal(str(payload.quantity)) > remaining_capacity:
         raise HTTPException(400, f"超出堆区剩余容量（剩 {remaining_capacity:.1f} 吨）")
 
     # 集成：如填了订单号，尝试拉煤质数据
