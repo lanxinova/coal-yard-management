@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     FUEL_PROCUREMENT_URL: str = ""
     # 集成：煤质化验系统（按订单号查化验结果）
     QUALITY_SYSTEM_URL: str = ""
+    QUALITY_READ_TOKEN: str = ""
+    QUALITY_SOURCE_INSTANCE: str = ""
     # 共享密钥（与上游 fuel-procurement / coal-quality-monitor 约定一致）
     INTEGRATION_SECRET: str = "coal-integration-shared-secret"
 
