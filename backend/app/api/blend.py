@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.services.blend_lab import LabLink, read_assays
+from app.config import settings
 from app.models.stock_in import StockIn
 from app.schemas.quantity import MovementQuantity
 from app.services.inventory_quantity import stored_quantity
@@ -40,7 +42,7 @@ class Comparison(BaseModel):
         return self
 
 
-def evaluate(plan, batches, limits):
+def evaluate(plan, batches, limits, assays=None):
     issues = []
     heat = sulfur = Decimal(0)
     total = sum(Decimal(str(p.tonnes)) for p in plan)
@@ -54,13 +56,17 @@ def evaluate(plan, batches, limits):
         mass = Decimal(str(p.tonnes))
         if mass > stored_quantity(row.remaining_quantity):
             issues.append(f"批次 {row.stockin_no} 库存不足")
-        if not (row.calorific_value is not None and 0 < row.calorific_value <= 10000
-                and row.sulfur is not None and 0 <= row.sulfur <= 100):
+        heat_value, sulfur_value = row.calorific_value, row.sulfur
+        if assays is not None:
+            assay, sulfur_value = assays[p.batch_id]
+            heat_value = assay.calorific_value_net
+        if not (heat_value is not None and 0 < heat_value <= 10000
+                and sulfur_value is not None and 0 <= sulfur_value <= 100):
             issues.append(f"批次 {row.stockin_no} 缺少有效热值或硫分")
             complete = False
             continue
-        heat += mass * Decimal(str(row.calorific_value))
-        sulfur += mass * Decimal(str(row.sulfur))
+        heat += mass * Decimal(str(heat_value))
+        sulfur += mass * Decimal(str(sulfur_value))
     if complete:
         if heat < Decimal(str(limits.minimum_kcal_kg)) * total:
             issues.append("低于最低热值")
@@ -78,3 +84,26 @@ def compare(request: Comparison, db: Session = Depends(get_db), _=Depends(get_cu
     return api_response(data=dict(scenario=request.model_dump(),
                                   plan_a=evaluate(request.plan_a, batches, request),
                                   plan_b=evaluate(request.plan_b, batches, request)))
+
+class LabComparison(Comparison):
+    quality_basis: Literal["factory_assay"]
+    links: Annotated[list[LabLink], Field(min_length=1, max_length=20)]
+
+    @model_validator(mode="after")
+    def exact_coverage(self):
+        linked = {link.yard_batch_id for link in self.links}
+        if len(linked) != len(self.links) or linked != {p.batch_id for p in self.plan_a + self.plan_b}:
+            raise ValueError("每个使用的煤场批次须提供唯一的化验关联")
+        return self
+
+
+@router.post("/compare-lab")
+def compare_lab(request: LabComparison, db: Session = Depends(get_db), _=Depends(get_current_user)):
+    assays = read_assays(request.links)
+    batches = {b.id: b for b in db.query(StockIn).filter(StockIn.id.in_(list(assays))).all()}
+    return api_response(data=dict(
+        scenario=request.model_dump(), source_instance=settings.QUALITY_SOURCE_INSTANCE,
+        measurements=[dict(yard_batch_id=key, assay=record.model_dump(), sulfur_ar_pct=float(sulfur))
+                      for key, (record, sulfur) in assays.items()],
+        plan_a=evaluate(request.plan_a, batches, request, assays),
+        plan_b=evaluate(request.plan_b, batches, request, assays)))

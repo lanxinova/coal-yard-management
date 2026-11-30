@@ -179,3 +179,9 @@ fuel-procurement（订单到货登记）
 在 FastAPI 的 /docs 中登录，打开 POST /api/blends/compare。填写机组标识、最低热值（kcal/kg）、最高硫分（%），并为 plan_a、plan_b 分别选择入场批次 ID 和吨数。两方案总吨数须相同。调用人须先核实各批次热值和硫分均为收到基，再填写 quality_basis 为 operator_confirmed_as_received。
 
 系统一次读取两个方案涉及的批次，分别返回加权热值、加权硫分、库存及煤质约束检查结果。缺失质量值会列出批次原因。此预览不预留库存；机组标识用于区分情景，锅炉工况、排放和成本尚未建模。
+
+### 从入厂化验记录比较配煤（PP-060）
+
+配置 QUALITY_SYSTEM_URL、QUALITY_SOURCE_INSTANCE 以及煤质系统只读账户的有效 QUALITY_READ_TOKEN。登录 /docs，使用 POST /api/blends/compare-lab，quality_basis 填 factory_assay。每个入场批次提供一条 links 记录，填写 yard_batch_id、quality_batch_id、test_id 和 mapping_evidence（例如运单与取样单的对应依据）。批次映射由调用人声明；服务端从配置的实例读取并核对入厂化验记录。一个比较最多使用 20 个入场批次。
+
+热值采用 Qnet,ar（kcal/kg）。收到基硫分按同一化验记录中的干基硫分 × (1 − 收到基全水分 / 100) 计算。响应保留源数据、单位、基准及映射依据。缺项、编号冲突或上游异常会中止该次比较。库存一次读取；不同来源批次的化验分别读取。
