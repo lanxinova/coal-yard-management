@@ -66,3 +66,291 @@ def test_linked_factory_assay(api, monkeypatch):
     assert post().status_code == 409
     body['links'] = []
     assert post().status_code == 422
+
+
+def test_same_basis_cost_distinguishes_raw_tonne_vs_standard_coal(api):
+    """低原煤吨价但低热值的批次，在折合标煤单价（7000 kcal/kg）后反而更贵。"""
+    with api.factory() as db:
+        high_cv = db.get(StockIn, api.in_id)
+        high_cv.calorific_value, high_cv.sulfur = 5500, 0.8
+        low_cv = StockIn(
+            stockin_no="IN-LOW",
+            yard_id=high_cv.yard_id,
+            coal_type="coal",
+            quantity=10,
+            remaining_quantity=6,
+            stocked_at=high_cv.stocked_at,
+            calorific_value=4000,
+            sulfur=1.0,
+        )
+        db.add(low_cv)
+        db.commit()
+        low_id = low_cv.id
+
+    # 方案A：纯高卡煤 4t @ 660元/t => 原煤总价 2640.00，标煤单价 660*7000/5500 = 840.00 元/tce
+    # 方案B：2t高卡 + 2t低卡(520元/t) => 原煤总价 2360.00（表面省280元），
+    #        但加权热值 4750 kcal/kg，折合标煤 2.714tce，标煤单价 2360*7000/19000 = 869.47 元/tce（贵29.47元/tce）
+    body = dict(
+        unit="模拟二号",
+        quality_basis="operator_confirmed_as_received",
+        minimum_kcal_kg=4500,
+        maximum_sulfur_pct=1.2,
+        plan_a=[dict(batch_id=api.in_id, tonnes=4)],
+        plan_b=[dict(batch_id=api.in_id, tonnes=2), dict(batch_id=low_id, tonnes=2)],
+        pricing=dict(
+            cost_basis="operator_confirmed_same_basis",
+            tax_scope="tax_included",
+            delivery_scope="arrival_plant",
+            maximum_std_coal_cny_per_tonne=860,
+            quotes=[
+                dict(yard_batch_id=api.in_id, cny_per_tonne=660, price_evidence="模拟到厂含税结算单A"),
+                dict(yard_batch_id=low_id, cny_per_tonne=520, price_evidence="模拟到厂含税结算单B"),
+            ],
+        ),
+    )
+    resp = api.client.post("/api/blends/compare", headers=api.headers, json=body)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["plan_a"]["feasible"] is True
+    assert data["plan_a"]["cost"] == dict(
+        total_cost_cny=2640.0,
+        raw_coal_cny_per_tonne=660.0,
+        standard_coal_tonnes=3.143,
+        standard_coal_cny_per_tonne=840.0,
+        heat_gj=92.11,
+        heat_cost_cny_per_gj=28.66,
+    )
+    # 方案B虽然原煤均价仅 590 元/t，但标煤单价 869.47 > 上限 860，判定不可行
+    assert data["plan_b"]["feasible"] is False
+    assert data["plan_b"]["reasons"] == ["超过标煤单价上限"]
+    assert data["plan_b"]["cost"]["raw_coal_cny_per_tonne"] == 590.0
+    assert data["plan_b"]["cost"]["standard_coal_cny_per_tonne"] == 869.47
+    comp = data["cost_comparison"]
+    assert comp["cheaper_total_cost_plan"] == "plan_b"
+    assert comp["cheaper_standard_coal_plan"] == "plan_a"
+    assert comp["total_cost_diff_cny"] == 280.0
+    assert comp["standard_coal_diff_cny_per_tonne"] == -29.47
+
+
+def test_pricing_input_boundaries_and_missing_coverage(api):
+    for bad_price in [0, -10, 100000.01, 500.125, True, "NaN", "Infinity"]:
+        body = dict(
+            unit="模拟一号",
+            quality_basis="operator_confirmed_as_received",
+            minimum_kcal_kg=4500,
+            maximum_sulfur_pct=1.5,
+            plan_a=[dict(batch_id=api.in_id, tonnes=1)],
+            plan_b=[dict(batch_id=api.in_id, tonnes=1)],
+            pricing=dict(
+                cost_basis="operator_confirmed_same_basis",
+                tax_scope="tax_included",
+                delivery_scope="arrival_plant",
+                quotes=[dict(yard_batch_id=api.in_id, cny_per_tonne=bad_price, price_evidence="模拟单据")],
+            ),
+        )
+        resp = api.client.post("/api/blends/compare", headers=api.headers, json=body)
+        assert resp.status_code == 422
+        assert "NaN" not in resp.text or '"NaN"' in resp.text
+
+    # 额外未使用批次报价或重复报价均拒绝
+    dup_body = dict(
+        unit="模拟一号",
+        quality_basis="operator_confirmed_as_received",
+        minimum_kcal_kg=4500,
+        maximum_sulfur_pct=1.5,
+        plan_a=[dict(batch_id=api.in_id, tonnes=1)],
+        plan_b=[dict(batch_id=api.in_id, tonnes=1)],
+        pricing=dict(
+            cost_basis="operator_confirmed_same_basis",
+            tax_scope="tax_included",
+            delivery_scope="arrival_plant",
+            quotes=[
+                dict(yard_batch_id=api.in_id, cny_per_tonne=600, price_evidence="单据1"),
+                dict(yard_batch_id=api.in_id, cny_per_tonne=600, price_evidence="单据2"),
+            ],
+        ),
+    )
+    assert api.client.post("/api/blends/compare", headers=api.headers, json=dup_body).status_code == 422
+
+
+def test_procurement_order_and_factory_assay_joint_cost_contract(api, monkeypatch):
+    import httpx
+    from app.config import settings
+
+    with api.factory() as db:
+        first = db.get(StockIn, api.in_id)
+        first.order_no = "PO-202611-001"
+        second = StockIn(
+            stockin_no="IN-PO-2",
+            yard_id=first.yard_id,
+            order_no="PO-202611-002",
+            coal_type="coal",
+            quantity=8,
+            remaining_quantity=5,
+            stocked_at=first.stocked_at,
+        )
+        same_order = StockIn(
+            stockin_no="IN-PO-1B",
+            yard_id=first.yard_id,
+            order_no="PO-202611-001",
+            coal_type="coal",
+            quantity=8,
+            remaining_quantity=5,
+            stocked_at=first.stocked_at,
+        )
+        db.add_all([second, same_order])
+        db.commit()
+        second_id, same_order_id = second.id, same_order.id
+
+    # 未配置采购服务与来源实例时返回 503
+    base_payload = dict(
+        unit="模拟一号",
+        quality_basis="factory_assay",
+        cost_basis="procurement_order_same_basis",
+        tax_scope="tax_included",
+        delivery_scope="arrival_plant",
+        minimum_kcal_kg=4800,
+        maximum_sulfur_pct=1.8,
+        plan_a=[dict(batch_id=api.in_id, tonnes=2), dict(batch_id=same_order_id, tonnes=2)],
+        plan_b=[dict(batch_id=second_id, tonnes=4)],
+        order_links=[
+            dict(yard_batch_id=api.in_id, order_no="PO-202611-001", scope_evidence="模拟合同HT-01含税到厂"),
+            dict(yard_batch_id=same_order_id, order_no="PO-202611-001", scope_evidence="模拟合同HT-01含税到厂"),
+            dict(yard_batch_id=second_id, order_no="PO-202611-002", scope_evidence="模拟合同HT-02含税到厂"),
+        ],
+        links=[
+            dict(yard_batch_id=api.in_id, quality_batch_id=101, test_id=11, mapping_evidence="模拟采样单1"),
+            dict(yard_batch_id=same_order_id, quality_batch_id=101, test_id=11, mapping_evidence="模拟采样单1"),
+            dict(yard_batch_id=second_id, quality_batch_id=102, test_id=12, mapping_evidence="模拟采样单2"),
+        ],
+    )
+    assert api.client.post("/api/blends/compare-cost", headers=api.headers, json=base_payload).status_code == 503
+
+    monkeypatch.setattr(settings, "FUEL_PROCUREMENT_URL", "https://procurement.example")
+    monkeypatch.setattr(settings, "PROCUREMENT_SOURCE_INSTANCE", "procurement-sim")
+    monkeypatch.setattr(settings, "INTEGRATION_SECRET", "shared-token")
+    monkeypatch.setattr(settings, "QUALITY_SYSTEM_URL", "https://quality.example")
+    monkeypatch.setattr(settings, "QUALITY_SOURCE_INSTANCE", "quality-sim")
+    monkeypatch.setattr(settings, "QUALITY_READ_TOKEN", "quality-token")
+
+    orders = {
+        "PO-202611-001": dict(order_no="PO-202611-001", status="RECEIVED", unit_price=700.0, contract_no="HT-01"),
+        "PO-202611-002": dict(order_no="PO-202611-002", status="PARTIAL_RECEIVED", unit_price=560.0, contract_no="HT-02"),
+    }
+    assays = {
+        101: dict(
+            batch_id=101,
+            id=11,
+            test_type="FACTORY",
+            calorific_value_net=5600,
+            sulfur_content=1.5,
+            moisture_total=10,
+            measurement_units=dict(calorific_value_net="kcal/kg", sulfur_content="%", moisture_total="%"),
+            measurement_bases=dict(calorific_value_net="ar", sulfur_content="d", moisture_total="ar"),
+        ),
+        102: dict(
+            batch_id=102,
+            id=12,
+            test_type="FACTORY",
+            calorific_value_net=4900,
+            sulfur_content=2.0,
+            moisture_total=12,
+            measurement_units=dict(calorific_value_net="kcal/kg", sulfur_content="%", moisture_total="%"),
+            measurement_bases=dict(calorific_value_net="ar", sulfur_content="d", moisture_total="ar"),
+        ),
+    }
+    order_calls = []
+
+    def fake_get(client, url, params=None):
+        if url.startswith("https://procurement.example"):
+            assert client.headers.get("X-Integration-Token") == "shared-token"
+            no = params["order_no"]
+            order_calls.append(no)
+            if no not in orders:
+                return httpx.Response(404, request=httpx.Request("GET", url), json={"detail": "not found"})
+            return httpx.Response(200, request=httpx.Request("GET", url), json={"data": orders[no]})
+        assert url.startswith("https://quality.example")
+        bid = params["batch_id"]
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": {"total": 1, "items": [assays[bid]]}})
+
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+
+    resp = api.client.post("/api/blends/compare-cost", headers=api.headers, json=base_payload)
+    assert resp.status_code == 200, resp.text
+    # 同一订单号的两个煤场批次只请求一次采购服务
+    assert order_calls == ["PO-202611-001", "PO-202611-002"]
+    data = resp.json()["data"]
+    assert data["procurement_source_instance"] == "procurement-sim"
+    assert data["source_instance"] == "quality-sim"
+    # 方案A：5600 kcal/kg, 700 元/t => 标煤单价 875.00 元/tce；干基硫1.5%*(1-10%)=1.35%
+    assert data["plan_a"]["feasible"] is True
+    assert data["plan_a"]["sulfur_pct"] == 1.35
+    assert data["plan_a"]["cost"]["standard_coal_cny_per_tonne"] == 875.0
+    # 方案B：4900 kcal/kg, 560 元/t => 标煤单价 800.00 元/tce；干基硫2.0%*(1-12%)=1.76%
+    assert data["plan_b"]["feasible"] is True
+    assert data["plan_b"]["sulfur_pct"] == 1.76
+    assert data["plan_b"]["cost"]["standard_coal_cny_per_tonne"] == 800.0
+    assert data["cost_comparison"]["cheaper_standard_coal_plan"] == "plan_b"
+
+    # 伪造别的订单号挂到煤场批次 -> 409
+    spoofed = {**base_payload, "order_links": [
+        dict(yard_batch_id=api.in_id, order_no="PO-202611-002", scope_evidence="伪造关联"),
+        dict(yard_batch_id=same_order_id, order_no="PO-202611-001", scope_evidence="模拟合同HT-01"),
+        dict(yard_batch_id=second_id, order_no="PO-202611-002", scope_evidence="模拟合同HT-02"),
+    ]}
+    assert api.client.post("/api/blends/compare-cost", headers=api.headers, json=spoofed).status_code == 409
+
+    # 已取消的采购订单 -> 409
+    orders["PO-202611-002"]["status"] = "CANCELLED"
+    assert api.client.post("/api/blends/compare-cost", headers=api.headers, json=base_payload).status_code == 409
+
+
+def test_exact_cross_multiplication_and_incomplete_quality_cost_fallback(api):
+    """循环小数标煤单价比较使用精确交叉乘积，缺煤质批次不输出伪造成本比较。"""
+    with api.factory() as db:
+        first = db.get(StockIn, api.in_id)
+        first.calorific_value, first.sulfur = 3000, 0.9
+        second = StockIn(
+            stockin_no="IN-RATIO",
+            yard_id=first.yard_id,
+            coal_type="coal",
+            quantity=10,
+            remaining_quantity=5,
+            stocked_at=first.stocked_at,
+            calorific_value=6000,
+            sulfur=0.9,
+        )
+        db.add(second)
+        db.commit()
+        second_id = second.id
+
+    # 3000 kcal @ 300元/t vs 6000 kcal @ 600元/t => 标煤单价同为 700.00 元/tce（equal），原煤总价差 300 元
+    body = dict(
+        unit="模拟三号",
+        quality_basis="operator_confirmed_as_received",
+        minimum_kcal_kg=3000,
+        maximum_sulfur_pct=1.5,
+        plan_a=[dict(batch_id=api.in_id, tonnes=1)],
+        plan_b=[dict(batch_id=second_id, tonnes=1)],
+        pricing=dict(
+            cost_basis="operator_confirmed_same_basis",
+            tax_scope="tax_excluded",
+            delivery_scope="departure_port",
+            quotes=[
+                dict(yard_batch_id=api.in_id, cny_per_tonne=300, price_evidence="模拟车板不含税A"),
+                dict(yard_batch_id=second_id, cny_per_tonne=600, price_evidence="模拟车板不含税B"),
+            ],
+        ),
+    )
+    data = api.client.post("/api/blends/compare", headers=api.headers, json=body).json()["data"]
+    assert data["cost_comparison"]["cheaper_total_cost_plan"] == "plan_a"
+    assert data["cost_comparison"]["cheaper_standard_coal_plan"] == "equal"
+
+    with api.factory() as db:
+        row = db.get(StockIn, second_id)
+        row.calorific_value = None
+        db.commit()
+    broken = api.client.post("/api/blends/compare", headers=api.headers, json=body).json()["data"]
+    assert broken["plan_b"]["cost"] is None
+    assert broken["cost_comparison"] is None
+

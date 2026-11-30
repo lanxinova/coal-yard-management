@@ -15,6 +15,7 @@ class Settings(BaseSettings):
 
     # 集成：燃料采购系统（按订单号反查到货量、回传"已入库"通知）
     FUEL_PROCUREMENT_URL: str = ""
+    PROCUREMENT_SOURCE_INSTANCE: str = ""
     # 集成：煤质化验系统（按订单号查化验结果）
     QUALITY_SYSTEM_URL: str = ""
     QUALITY_READ_TOKEN: str = ""

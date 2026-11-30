@@ -8,6 +8,7 @@ import StockInList from './pages/StockInList'
 import StockOutList from './pages/StockOutList'
 import StocktakeList from './pages/StocktakeList'
 import TemperatureList from './pages/TemperatureList'
+import BlendCompare from './pages/BlendCompare'
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
   const token = useAuthStore((s) => s.token)
@@ -33,6 +34,7 @@ export default function App() {
           <Route path="stock-in" element={<StockInList />} />
           <Route path="stock-out" element={<StockOutList />} />
           <Route path="stocktake" element={<StocktakeList />} />
+          <Route path="blend-compare" element={<BlendCompare />} />
           <Route path="temperature" element={<TemperatureList />} />
         </Route>
       </Routes>

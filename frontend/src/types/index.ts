@@ -218,3 +218,55 @@ export interface InventoryHistoryItem {
   date: string
   inventory: number
 }
+
+// 配煤情景与同口径成本比较（PP-060）
+export interface BlendPortionInput {
+  batch_id: number
+  tonnes: number
+}
+
+export interface BlendBatchQuoteInput {
+  yard_batch_id: number
+  cny_per_tonne: number
+  price_evidence: string
+}
+
+export interface BlendPlanCost {
+  total_cost_cny: number
+  raw_coal_cny_per_tonne: number
+  standard_coal_tonnes: number
+  standard_coal_cny_per_tonne: number
+  heat_gj: number
+  heat_cost_cny_per_gj: number
+}
+
+export interface BlendPlanEvaluation {
+  feasible: boolean
+  reasons: string[]
+  tonnes: number
+  kcal_kg: number | null
+  sulfur_pct: number | null
+  cost?: BlendPlanCost | null
+}
+
+export interface BlendCostComparison {
+  currency: string
+  tax_scope: 'tax_included' | 'tax_excluded'
+  delivery_scope: 'arrival_plant' | 'departure_port'
+  standard_coal_kcal_kg: number
+  kj_per_kcal: number
+  total_cost_diff_cny: number
+  raw_coal_diff_cny_per_tonne: number
+  standard_coal_diff_cny_per_tonne: number
+  heat_cost_diff_cny_per_gj: number
+  cheaper_total_cost_plan: 'plan_a' | 'plan_b' | 'equal'
+  cheaper_standard_coal_plan: 'plan_a' | 'plan_b' | 'equal'
+}
+
+export interface BlendCompareResponse {
+  scenario: Record<string, unknown>
+  plan_a: BlendPlanEvaluation
+  plan_b: BlendPlanEvaluation
+  cost_comparison?: BlendCostComparison | null
+}
+

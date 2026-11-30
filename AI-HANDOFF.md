@@ -8,7 +8,7 @@
 
 ## 业务链路
 
-入场 → 出库和剩余量 → 盘点 → 同库存快照配煤比较，可声明批次入厂化验。
+入场 → 出库和剩余量 → 盘点 → 同库存快照配煤比较，可关联入厂化验与同口径燃料成本（原煤吨价 / 标煤单价）。
 
 ## 源码入口
 
@@ -17,11 +17,13 @@
 - [backend/app/api/stocktake.py](backend/app/api/stocktake.py)
 - [backend/app/api/blend.py](backend/app/api/blend.py)
 - [backend/app/services/blend_lab.py](backend/app/services/blend_lab.py)
+- [backend/app/services/blend_cost.py](backend/app/services/blend_cost.py)
+- [frontend/src/pages/BlendCompare.tsx](frontend/src/pages/BlendCompare.tsx)
 
 ## 改动时优先核查
 
 - 检查库存口径与时间、千分吨精度、旧盘点失效、并发出场和来源幂等。配煤比较共用一次库存读取。
-- 化验来源校验批次、化验 ID、单位和基准。成本比较属于后续工作，查中央台账 PP-060。
+- 化验来源校验批次、化验 ID、单位和基准；成本比较校验统一税费/交货口径、两位小数单价、采购订单状态及 `7000 kcal/kg` 标煤折算。燃烧与排放联合约束见中央台账 PP-060。
 
 ## 局部回归
 

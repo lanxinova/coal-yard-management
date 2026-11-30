@@ -2,7 +2,7 @@ import { Layout as AntLayout, Menu, Button, Typography, Space } from 'antd'
 import {
   DashboardOutlined, AppstoreOutlined,
   ImportOutlined, ExportOutlined, AuditOutlined,
-  LogoutOutlined, GoldOutlined, FireOutlined,
+  LogoutOutlined, GoldOutlined, FireOutlined, ExperimentOutlined,
 } from '@ant-design/icons'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useAuthStore, ROLE_LABEL } from '../stores/auth'
@@ -21,6 +21,7 @@ export default function Layout() {
     { key: '/stock-in', icon: <ImportOutlined />, label: '入场登记' },
     { key: '/stock-out', icon: <ExportOutlined />, label: '出场登记' },
     { key: '/stocktake', icon: <AuditOutlined />, label: '盘点管理' },
+    { key: '/blend-compare', icon: <ExperimentOutlined />, label: '配煤比价试算' },
     { key: '/temperature', icon: <FireOutlined />, label: '温度监控' },
   ]
 
