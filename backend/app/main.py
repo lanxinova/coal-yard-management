@@ -15,6 +15,7 @@ from app.models.inventory_snapshot import InventorySnapshot
 from app.models.stocktake import Stocktake
 from app.models.temperature import TemperatureReading
 from app.api import auth, yards, stock_in, stock_out, stocktake, dashboard, temperature
+from app.api import blend
 from app.api.deps import hash_password
 
 _ = (User, CoalYard, StockIn, StockOut, InventorySnapshot, Stocktake, TemperatureReading)
@@ -78,6 +79,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(blend.router)
 app.include_router(yards.router)
 app.include_router(stock_in.router)
 app.include_router(stock_out.router)
