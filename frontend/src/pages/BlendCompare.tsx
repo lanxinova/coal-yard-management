@@ -18,6 +18,10 @@ export default function BlendCompare() {
   const [minKcal, setMinKcal] = useState<number>(4600)
   const [maxSulfur, setMaxSulfur] = useState<number>(1.2)
   const [enableCost, setEnableCost] = useState(true)
+  const [enableEmission, setEnableEmission] = useState(true)
+  const [fgdEff, setFgdEff] = useState<number>(98.8)
+  const [so2Limit, setSo2Limit] = useState<number>(35)
+  const [flueGasVol, setFlueGasVol] = useState<number>(5.5)
   const [taxScope, setTaxScope] = useState<'tax_included' | 'tax_excluded'>('tax_included')
   const [deliveryScope, setDeliveryScope] = useState<'arrival_plant' | 'departure_port'>('arrival_plant')
   const [maxStdCoalPrice, setMaxStdCoalPrice] = useState<number | null>(880)
@@ -84,6 +88,17 @@ export default function BlendCompare() {
               delivery_scope: deliveryScope,
               ...(maxStdCoalPrice != null ? { maximum_std_coal_cny_per_tonne: maxStdCoalPrice } : {}),
               quotes: quoteList,
+            }
+          : undefined,
+        emission_control: enableEmission
+          ? {
+              limit_basis: 'operator_declared_limit',
+              reference_o2_pct: 6.0,
+              so2_conversion_rate: 0.85,
+              fgd_efficiency_pct: fgdEff,
+              dry_flue_gas_nm3_per_kg: flueGasVol,
+              limit_so2_mg_nm3: so2Limit,
+              assumption_evidence: '模拟6%基准氧BMCR干烟气量与超低排放限值',
             }
           : undefined,
       })
@@ -206,6 +221,18 @@ export default function BlendCompare() {
               </Descriptions.Item>
             </>
           )}
+          {data.emission && (
+            <>
+              <Descriptions.Item label="脱硫入口原烟气 SO₂">
+                {data.emission.unabated_so2_mg_nm3.toFixed(1)} mg/Nm³
+              </Descriptions.Item>
+              <Descriptions.Item label={`净烟气 SO₂ (限值 ${data.emission.limit_so2_mg_nm3})`}>
+                <Text type={data.emission.margin_mg_nm3 >= 0 ? 'success' : 'danger'} strong>
+                  {data.emission.emitted_so2_mg_nm3.toFixed(2)} mg/Nm³（裕度 {data.emission.margin_mg_nm3 >= 0 ? '+' : ''}{data.emission.margin_mg_nm3.toFixed(2)}）
+                </Text>
+              </Descriptions.Item>
+            </>
+          )}
         </Descriptions>
       </Card>
     )
@@ -235,12 +262,38 @@ export default function BlendCompare() {
             <InputNumber style={{ width: '100%' }} min={0} max={10} step={0.1} value={maxSulfur} onChange={(v) => v != null && setMaxSulfur(v)} />
           </Col>
           <Col xs={24} md={8}>
-            <Space direction="vertical" size={4}>
-              <Text type="secondary">启用同口径燃料成本与标煤比价</Text>
-              <Switch checked={enableCost} onChange={setEnableCost} checkedChildren="含成本比较" unCheckedChildren="仅热值硫分" />
+            <Space size="large">
+              <Space direction="vertical" size={4}>
+                <Text type="secondary">同口径标煤成本</Text>
+                <Switch checked={enableCost} onChange={setEnableCost} checkedChildren="开启" unCheckedChildren="关闭" />
+              </Space>
+              <Space direction="vertical" size={4}>
+                <Text type="secondary">净烟气 SO₂ 排放校核</Text>
+                <Switch checked={enableEmission} onChange={setEnableEmission} checkedChildren="开启" unCheckedChildren="关闭" />
+              </Space>
             </Space>
           </Col>
         </Row>
+
+        {enableEmission && (
+          <>
+            <Divider orientation="left" plain>6% 基准氧烟气脱硫（FGD）SO₂ 排放边界</Divider>
+            <Row gutter={[16, 12]}>
+              <Col xs={12} md={6}>
+                <Text type="secondary">FGD 脱硫效率 (%)</Text>
+                <InputNumber style={{ width: '100%' }} min={50} max={99.99} step={0.1} precision={2} value={fgdEff} onChange={(v) => v != null && setFgdEff(v)} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Text type="secondary">净烟气 SO₂ 限值 (mg/Nm³)</Text>
+                <InputNumber style={{ width: '100%' }} min={1} max={1000} precision={2} value={so2Limit} onChange={(v) => v != null && setSo2Limit(v)} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Text type="secondary">单位干烟气量 (Nm³/kg煤)</Text>
+                <InputNumber style={{ width: '100%' }} min={1} max={30} step={0.1} precision={3} value={flueGasVol} onChange={(v) => v != null && setFlueGasVol(v)} />
+              </Col>
+            </Row>
+          </>
+        )}
 
         {enableCost && (
           <>

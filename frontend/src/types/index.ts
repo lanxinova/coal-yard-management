@@ -240,6 +240,14 @@ export interface BlendPlanCost {
   heat_cost_cny_per_gj: number
 }
 
+export interface BlendPlanEmission {
+  reference_o2_pct: number
+  unabated_so2_mg_nm3: number
+  emitted_so2_mg_nm3: number
+  limit_so2_mg_nm3: number
+  margin_mg_nm3: number
+}
+
 export interface BlendPlanEvaluation {
   feasible: boolean
   reasons: string[]
@@ -247,6 +255,7 @@ export interface BlendPlanEvaluation {
   kcal_kg: number | null
   sulfur_pct: number | null
   cost?: BlendPlanCost | null
+  emission?: BlendPlanEmission | null
 }
 
 export interface BlendCostComparison {
