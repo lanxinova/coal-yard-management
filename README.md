@@ -137,37 +137,38 @@ coal-yard-management/
 
 ---
 
-## 🔗 智慧发电厂全家桶中的位置
+## 🔗 数智化电厂 12 模块体系中的位置
 
-本项目是 [smart-power-plant](https://github.com/nizuowanzhenbang/smart-power-plant) 七大子系统中的"煤场库存"模块，是采购到燃用之间的实物管理层：
+本项目是 [smart-power-plant](https://github.com/lanxinova/smart-power-plant)（[在线交互演练台](https://lanxinova.github.io/power-plant.html)）中的“煤场库存与配煤比价”模块，是燃料采购、化验、环保与锅炉燃用之间的核心枢纽：
 
 ```
 coal-transport-monitor（运到厂门口）
         ↓
-fuel-procurement（订单到货登记）
+fuel-procurement（订单履约与单价） + coal-quality-monitor（入厂化验口径） + emission-monitoring（6%基准氧排放标准）
         ↓
-*** coal-yard-management（本系统）***
+*** coal-yard-management（本系统：FIFO + 并发盘点 + 四维配煤比选）***
         ↓
-锅炉燃用
+锅炉燃用与能效评估
 ```
 
 已对接：
 | 系统 | 关系 |
 |---|---|
-| [fuel-procurement](https://github.com/nizuowanzhenbang/fuel-procurement) | 入场拉订单 + 回调"已入煤场" |
-| [coal-quality-monitor](https://github.com/nizuowanzhenbang/coal-quality-monitor) | 入场拉化验数据 |
+| [fuel-procurement](https://github.com/lanxinova/fuel-procurement) | 入场拉订单 + 回调“已入煤场” + 配煤核验订单单价 |
+| [coal-quality-monitor](https://github.com/lanxinova/coal-quality-monitor) | 入场拉化验 + 配煤读取唯一入厂化验折算收到基硫分 |
+| [emission-monitoring](https://github.com/lanxinova/emission-monitoring) | 配煤核验 6% 基准氧现行超低排放 SO₂ 标准限值 |
 
 ---
 
 ## 🚧 路线图
 
 - ✅ **v1.0**：堆区 + 入场 + FIFO 出场 + 盘点 + 库龄预警 + 集成 + 角色权限 + CSV 导出
-- ✅ **v2.0**：自燃温度监控 + 入煤综合评分配煤建议 + 大额出场审批
+- ✅ **v2.0**：自燃温度监控 + 入煤综合评分配煤建议 + 大额出场审批 + 并发盘点失效保护 + 四维配煤比选（库存/热值/标煤单价/净烟气 SO₂）
 - 🚧 **v3.0**：堆形三维可视化（Three.js）+ 移动端现场扫码 + WebSocket 实时温度告警 + 与 DCS 出煤量自动对账
 
-## 📜 License
+## 📜 项目声明
 
-私有项目，未开源。
+面向电力信息化与后端架构展示的个人软件原型，全部采用模拟场景与虚构数据。
 
 
 ## 持续维护
@@ -191,3 +192,7 @@ fuel-procurement（订单到货登记）
 前端提供“配煤比价试算”页（`/blend-compare`），后端在 `POST /api/blends/compare` 与 `POST /api/blends/compare-lab` 支持可选 `pricing`（调用人确认各批次处于同一税费 `tax_scope` 与交货口径 `delivery_scope`，逐批提供两位小数 `CNY/t` 单价与依据），并新增 `POST /api/blends/compare-cost` 从已配置的 `FUEL_PROCUREMENT_URL`（附 `PROCUREMENT_SOURCE_INSTANCE` 与 `X-Integration-Token`）核验入场批次绑定的未取消采购订单单价。
 
 系统以精确 `Decimal` 同时计算原煤总成本（元）、原煤加权吨价（元/t）、折合标准煤量（`7000 kcal/kg`，tce）、入厂标煤单价（元/tce）与单位热值成本（元/GJ，`4.1868 kJ/kcal`），支持按标煤单价上限拦截高成本低热值方案。仅作只读辅助算例，不替代财务结算或真实入炉耗用核算。
+
+### 净烟气 SO₂ 折算排放约束与环保标准联动（PP-060）
+
+配煤比较支持可选 `emission_control`，按 `6.0%` 基准氧干烟气物料衡算校核脱硫（FGD）入口与出口 `SO₂` 折算浓度（`mg/Nm³`）：既可由调用人声明限值（`operator_declared_limit`，如超低排放 `35 mg/Nm³`），也可配置 `EMISSION_MONITORING_URL`、`EMISSION_READ_TOKEN`、`EMISSION_SOURCE_INSTANCE` 按标准编码核验现行 `6%` 基准氧排放标准（自动拒绝 `15%` 燃机基准氧或停用标准）。预计出口浓度超限时标记方案不可行。

@@ -162,6 +162,15 @@ export const blendApi = {
       maximum_std_coal_cny_per_tonne?: number
       quotes: BlendBatchQuoteInput[]
     }
+    emission_control?: {
+      limit_basis: 'operator_declared_limit'
+      reference_o2_pct: 6.0
+      so2_conversion_rate: number
+      fgd_efficiency_pct: number
+      dry_flue_gas_nm3_per_kg: number
+      limit_so2_mg_nm3: number
+      assumption_evidence: string
+    }
   }) => api.post<unknown, ApiResponse<BlendCompareResponse>>('/blends/compare', data),
 }
 

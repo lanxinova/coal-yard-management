@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     QUALITY_SYSTEM_URL: str = ""
     QUALITY_READ_TOKEN: str = ""
     QUALITY_SOURCE_INSTANCE: str = ""
+    # 集成：环保排放监测系统（按标准编码核对燃煤 6% 基准氧排放限值）
+    EMISSION_MONITORING_URL: str = ""
+    EMISSION_READ_TOKEN: str = ""
+    EMISSION_SOURCE_INSTANCE: str = ""
     # 共享密钥（与上游 fuel-procurement / coal-quality-monitor 约定一致）
     INTEGRATION_SECRET: str = "coal-integration-shared-secret"
 

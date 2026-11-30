@@ -18,12 +18,13 @@
 - [backend/app/api/blend.py](backend/app/api/blend.py)
 - [backend/app/services/blend_lab.py](backend/app/services/blend_lab.py)
 - [backend/app/services/blend_cost.py](backend/app/services/blend_cost.py)
+- [backend/app/services/blend_emission.py](backend/app/services/blend_emission.py)
 - [frontend/src/pages/BlendCompare.tsx](frontend/src/pages/BlendCompare.tsx)
 
 ## 改动时优先核查
 
 - 检查库存口径与时间、千分吨精度、旧盘点失效、并发出场和来源幂等。配煤比较共用一次库存读取。
-- 化验来源校验批次、化验 ID、单位和基准；成本比较校验统一税费/交货口径、两位小数单价、采购订单状态及 `7000 kcal/kg` 标煤折算。燃烧与排放联合约束见中央台账 PP-060。
+- 化验来源校验批次、化验 ID、单位和基准；成本比较校验统一税费/交货口径、两位小数单价、采购订单状态及 `7000 kcal/kg` 标煤折算；排放校核校验 `6%` 基准氧、硫转化率、FGD 效率与环保标准来源。锅炉稳燃/NOx 动态寻优见中央台账 PP-060。
 
 ## 局部回归
 

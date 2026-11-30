@@ -354,3 +354,113 @@ def test_exact_cross_multiplication_and_incomplete_quality_cost_fallback(api):
     assert broken["plan_b"]["cost"] is None
     assert broken["cost_comparison"] is None
 
+
+def test_fgd_so2_emission_constraint_and_emission_service_contract(api, monkeypatch):
+    """校核 6% 基准氧净烟气 SO2 排放限值，并拒绝 15% 燃机基准氧或缺失环保标准。"""
+    import httpx
+    from app.config import settings
+
+    with api.factory() as db:
+        low_s = db.get(StockIn, api.in_id)
+        low_s.calorific_value, low_s.sulfur = 5200, 1.0
+        high_s = StockIn(
+            stockin_no="IN-HIGHS",
+            yard_id=low_s.yard_id,
+            coal_type="coal",
+            quantity=10,
+            remaining_quantity=6,
+            stocked_at=low_s.stocked_at,
+            calorific_value=5200,
+            sulfur=1.4,
+        )
+        db.add(high_s)
+        db.commit()
+        high_id = high_s.id
+
+    # k_S=0.85, V_gy=5.5 Nm3/kg, FGD=98.9%:
+    # 方案A (St,ar=1.0%): 原烟气 20000*1.0*0.85/5.5 = 3090.91 mg/Nm3, 净烟气 = 34.00 mg/Nm3 <= 35 (可行, 裕度 1.00)
+    # 方案B (St,ar=1.2%): 原烟气 3709.09 mg/Nm3, 净烟气 = 40.80 mg/Nm3 > 35 (虽未超煤场 1.5% 硫上限，但超环保限值！)
+    declared_body = dict(
+        unit="模拟一号",
+        quality_basis="operator_confirmed_as_received",
+        minimum_kcal_kg=5000,
+        maximum_sulfur_pct=1.5,
+        plan_a=[dict(batch_id=api.in_id, tonnes=4)],
+        plan_b=[dict(batch_id=api.in_id, tonnes=2), dict(batch_id=high_id, tonnes=2)],
+        emission_control=dict(
+            limit_basis="operator_declared_limit",
+            reference_o2_pct=6.0,
+            so2_conversion_rate=0.85,
+            fgd_efficiency_pct=98.9,
+            dry_flue_gas_nm3_per_kg=5.5,
+            limit_so2_mg_nm3=35.0,
+            assumption_evidence="模拟#1炉BMCR干烟气量与超低排放限值",
+        ),
+    )
+    resp = api.client.post("/api/blends/compare", headers=api.headers, json=declared_body)
+    assert resp.status_code == 200, resp.text
+    data = resp.json()["data"]
+    assert data["plan_a"]["feasible"] is True
+    assert data["plan_a"]["emission"] == dict(
+        reference_o2_pct=6.0,
+        unabated_so2_mg_nm3=3090.91,
+        emitted_so2_mg_nm3=34.0,
+        limit_so2_mg_nm3=35.0,
+        margin_mg_nm3=1.0,
+    )
+    assert data["plan_b"]["feasible"] is False
+    assert data["plan_b"]["reasons"] == ["预计净烟气SO2超排放限值"]
+    assert data["plan_b"]["emission"]["emitted_so2_mg_nm3"] == 40.8
+
+    # 关联环保监测服务标准：未配置时返回 503
+    service_body = {
+        **declared_body,
+        "emission_control": dict(
+            limit_basis="emission_service_standard",
+            reference_o2_pct=6.0,
+            so2_conversion_rate=0.85,
+            fgd_efficiency_pct=98.9,
+            dry_flue_gas_nm3_per_kg=5.5,
+            standard_code="ULTRA-LOW-COAL",
+            assumption_evidence="引用环保监测系统现行超低排放标准",
+        ),
+    }
+    assert api.client.post("/api/blends/compare", headers=api.headers, json=service_body).status_code == 503
+
+    monkeypatch.setattr(settings, "EMISSION_MONITORING_URL", "https://emission.example")
+    monkeypatch.setattr(settings, "EMISSION_READ_TOKEN", "emission-token")
+    monkeypatch.setattr(settings, "EMISSION_SOURCE_INSTANCE", "emission-sim")
+
+    standards = [
+        dict(
+            id=1,
+            code="ULTRA-LOW-COAL",
+            name="燃煤超低排放（模拟）",
+            standard_type="ULTRA_LOW",
+            limit_so2=35.0,
+            reference_o2=6.0,
+            is_active=True,
+        )
+    ]
+
+    def fake_get(client, url, params=None):
+        assert client.headers.get("Authorization") == "Bearer emission-token"
+        assert params == {"is_active": "true"}
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"data": standards})
+
+    monkeypatch.setattr(httpx.Client, "get", fake_get)
+    ok = api.client.post("/api/blends/compare", headers=api.headers, json=service_body)
+    assert ok.status_code == 200, ok.text
+    ok_data = ok.json()["data"]
+    assert ok_data["emission_standard"]["emission_source_instance"] == "emission-sim"
+    assert ok_data["plan_a"]["feasible"] is True and ok_data["plan_b"]["feasible"] is False
+
+    # 若误引用燃机 15% 基准氧标准，必须 409 拒绝
+    standards[0]["reference_o2"] = 15.0
+    assert api.client.post("/api/blends/compare", headers=api.headers, json=service_body).status_code == 409
+
+    # 标准不存在 -> 409
+    standards.clear()
+    assert api.client.post("/api/blends/compare", headers=api.headers, json=service_body).status_code == 409
+
+
