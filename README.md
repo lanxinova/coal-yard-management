@@ -185,3 +185,9 @@ fuel-procurement（订单到货登记）
 配置 QUALITY_SYSTEM_URL、QUALITY_SOURCE_INSTANCE 以及煤质系统只读账户的有效 QUALITY_READ_TOKEN。登录 /docs，使用 POST /api/blends/compare-lab，quality_basis 填 factory_assay。每个入场批次提供一条 links 记录，填写 yard_batch_id、quality_batch_id、test_id 和 mapping_evidence（例如运单与取样单的对应依据）。批次映射由调用人声明；服务端从配置的实例读取并核对入厂化验记录。一个比较最多使用 20 个入场批次。
 
 热值采用 Qnet,ar（kcal/kg）。收到基硫分按同一化验记录中的干基硫分 × (1 − 收到基全水分 / 100) 计算。响应保留源数据、单位、基准及映射依据。缺项、编号冲突或上游异常会中止该次比较。库存一次读取；不同来源批次的化验分别读取。
+
+### 同口径燃料成本与标煤单价比较（PP-060）
+
+前端提供“配煤比价试算”页（`/blend-compare`），后端在 `POST /api/blends/compare` 与 `POST /api/blends/compare-lab` 支持可选 `pricing`（调用人确认各批次处于同一税费 `tax_scope` 与交货口径 `delivery_scope`，逐批提供两位小数 `CNY/t` 单价与依据），并新增 `POST /api/blends/compare-cost` 从已配置的 `FUEL_PROCUREMENT_URL`（附 `PROCUREMENT_SOURCE_INSTANCE` 与 `X-Integration-Token`）核验入场批次绑定的未取消采购订单单价。
+
+系统以精确 `Decimal` 同时计算原煤总成本（元）、原煤加权吨价（元/t）、折合标准煤量（`7000 kcal/kg`，tce）、入厂标煤单价（元/tce）与单位热值成本（元/GJ，`4.1868 kJ/kcal`），支持按标煤单价上限拦截高成本低热值方案。仅作只读辅助算例，不替代财务结算或真实入炉耗用核算。

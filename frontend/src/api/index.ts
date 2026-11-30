@@ -7,6 +7,7 @@ import type {
   InOutTrendItem, AgingAlertItem, InventoryHistoryItem,
   TemperatureReading, TempTrendItem, TemperatureSource,
   BlendingAdviceItem,
+  BlendPortionInput, BlendBatchQuoteInput, BlendCompareResponse,
 } from '../types'
 
 const api = axios.create({ baseURL: '/api', timeout: 15000 })
@@ -144,6 +145,24 @@ export const dashboardApi = {
   inventoryHistory: (days = 30) => api.get<unknown, ApiResponse<InventoryHistoryItem[]>>('/dashboard/inventory-history', { params: { days } }),
   blendingAdvice: (limit = 10) => api.get<unknown, ApiResponse<BlendingAdviceItem[]>>('/dashboard/blending-advice', { params: { limit } }),
   takeSnapshot: () => api.post<unknown, ApiResponse<null>>('/dashboard/snapshot'),
+}
+
+export const blendApi = {
+  compare: (data: {
+    unit: string
+    quality_basis: 'operator_confirmed_as_received'
+    minimum_kcal_kg: number
+    maximum_sulfur_pct: number
+    plan_a: BlendPortionInput[]
+    plan_b: BlendPortionInput[]
+    pricing?: {
+      cost_basis: 'operator_confirmed_same_basis'
+      tax_scope: 'tax_included' | 'tax_excluded'
+      delivery_scope: 'arrival_plant' | 'departure_port'
+      maximum_std_coal_cny_per_tonne?: number
+      quotes: BlendBatchQuoteInput[]
+    }
+  }) => api.post<unknown, ApiResponse<BlendCompareResponse>>('/blends/compare', data),
 }
 
 export default api
