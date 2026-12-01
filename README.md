@@ -201,3 +201,7 @@ fuel-procurement（订单履约与单价） + coal-quality-monitor（入厂化�
 
 - `POST /api/forecast/simulate`：按当前账面期初批次库存（同煤种多批次千分吨 `Decimal` 汇总）及调用方输入的模拟到货、模拟日耗推演滚动库存曲线，显式输出模拟假设（`assumptions`）与缺数项（`missing_data`，如缺失煤质指标或未填日耗日期），支持零消耗情景与断档缺口预警，不改动真实库存。
 - `POST /api/operations` 与 `GET /api/operations`：登记归垛、取煤上仓、翻堆散热、压实等现场作业记录时强制只读引用既有入场单（`stockin_id`）或已核准出场单（`stockout_id`），校验批次归属与吨数上限，严禁二次扣减或增加账面库存。
+
+### 锅炉稳燃挥发分下限与机组氧量 / SCR 脱硝 NOx 耦合校核（PP-060 / PP-136）
+
+- 配煤比较（`/api/blends/compare`、`/compare-lab`、`/compare-cost`）支持可选 `combustion_control`：支持人工声明或从入厂化验（干燥基挥发分 $V_d$、灰分 $A_d$、全水分 $M_{t,ar}$）精确折算混煤干燥无灰基挥发分 $V_{\text{daf}}$；既可人工声明负荷稳燃窗口，也可配置 `EFFICIENCY_SYSTEM_URL` 读取 `coal-unit-efficiency` 的负荷分区（深度调峰/中低负荷/高负荷）、建议运行氧量区间与稳燃 $V_{\text{daf}}$ 下限，并对接 `emission-monitoring` 的 `6%` 基准氧 `NOx` 超低排放限值，联合校核深度调峰稳燃可行性、过量空气与低挥发分耦合下的炉膛原始 `NOx` 及 SCR 出口 `NOx` 排放裕度。

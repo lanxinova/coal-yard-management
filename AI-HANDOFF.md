@@ -21,6 +21,7 @@
 - [backend/app/services/blend_lab.py](backend/app/services/blend_lab.py)
 - [backend/app/services/blend_cost.py](backend/app/services/blend_cost.py)
 - [backend/app/services/blend_emission.py](backend/app/services/blend_emission.py)
+- [backend/app/services/blend_combustion.py](backend/app/services/blend_combustion.py)
 - [frontend/src/pages/BlendCompare.tsx](frontend/src/pages/BlendCompare.tsx)
 
 ## 改动时优先核查
@@ -34,7 +35,7 @@
 
 ```bash
 cd backend
-python -m pytest -q tests/test_blend.py tests/test_stockout_evidence.py tests/test_yard_quantity.py tests/test_forecast_and_operations.py
+python -m pytest -q tests/test_blend.py tests/test_blend_combustion.py tests/test_stockout_evidence.py tests/test_yard_quantity.py tests/test_forecast_and_operations.py
 ```
 
 界面改动在 `frontend/` 运行 `npm ci && npm run build`。交接时保存实际 SHA、复跑结果与未覆盖边界。演示和验证使用虚构数据。

@@ -248,6 +248,27 @@ export interface BlendPlanEmission {
   margin_mg_nm3: number
 }
 
+export interface BlendBatchVolatileInput {
+  yard_batch_id: number
+  vdaf_pct: number
+  volatile_evidence: string
+}
+
+export interface BlendPlanCombustion {
+  reference_o2_pct: number
+  load_regime: 'DEEP_PEAK_SHAVING' | 'PARTIAL_LOAD' | 'HIGH_LOAD'
+  blend_vdaf_pct: number
+  minimum_vdaf_pct: number
+  flame_stable: boolean
+  recommended_o2_pct: number
+  planned_flue_o2_pct: number
+  o2_within_band: boolean
+  furnace_raw_nox_mg_nm3: number
+  emitted_nox_mg_nm3: number
+  limit_nox_mg_nm3: number
+  nox_margin_mg_nm3: number
+}
+
 export interface BlendPlanEvaluation {
   feasible: boolean
   reasons: string[]
@@ -256,6 +277,7 @@ export interface BlendPlanEvaluation {
   sulfur_pct: number | null
   cost?: BlendPlanCost | null
   emission?: BlendPlanEmission | null
+  combustion?: BlendPlanCombustion | null
 }
 
 export interface BlendCostComparison {

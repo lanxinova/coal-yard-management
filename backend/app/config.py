@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     EMISSION_MONITORING_URL: str = ""
     EMISSION_READ_TOKEN: str = ""
     EMISSION_SOURCE_INSTANCE: str = ""
+    # 集成：燃煤机组能效系统（按机组编码与负荷查询建议氧量区间与稳燃挥发分下限）
+    EFFICIENCY_SYSTEM_URL: str = ""
+    EFFICIENCY_READ_TOKEN: str = ""
+    EFFICIENCY_SOURCE_INSTANCE: str = ""
     # 共享密钥（与上游 fuel-procurement / coal-quality-monitor 约定一致）
     INTEGRATION_SECRET: str = "coal-integration-shared-secret"
 

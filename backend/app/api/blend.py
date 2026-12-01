@@ -27,6 +27,12 @@ from app.services.blend_emission import (
     resolve_emission_limit,
     summarize_plan_emission,
 )
+from app.services.blend_combustion import (
+    CombustionControl,
+    build_volatile_map,
+    resolve_combustion_context,
+    summarize_plan_combustion,
+)
 from app.services.blend_lab import LabLink, read_assays
 from app.services.inventory_quantity import stored_quantity
 from app.utils.helpers import api_response
@@ -49,6 +55,7 @@ class Comparison(BaseModel):
     plan_b: Annotated[list[Portion], Field(min_length=1, max_length=100)]
     pricing: DeclaredPricing | None = None
     emission_control: EmissionControl | None = None
+    combustion_control: CombustionControl | None = None
 
     @model_validator(mode="after")
     def comparable(self):
@@ -75,6 +82,7 @@ def evaluate(
     prices: dict[int, Decimal] | None = None,
     max_std_coal_price: Decimal | None = None,
     emission_spec: tuple[EmissionControl, Decimal] | None = None,
+    combustion_spec: tuple[CombustionControl, dict, dict] | None = None,
 ):
     issues = []
     heat = sulfur = cost = Decimal(0)
@@ -107,6 +115,7 @@ def evaluate(
         if prices is not None:
             cost += mass * prices[p.batch_id]
     emission_summary = None
+    combustion_summary = None
     if complete:
         if heat < Decimal(str(limits.minimum_kcal_kg)) * total:
             issues.append("低于最低热值")
@@ -121,6 +130,11 @@ def evaluate(
             )
             if exceeds:
                 issues.append("预计净烟气SO2超排放限值")
+        if combustion_spec is not None:
+            combustion_summary, comb_reasons = summarize_plan_combustion(
+                plan, combustion_spec[1], combustion_spec[0], combustion_spec[2]
+            )
+            issues.extend(comb_reasons)
     result = dict(
         feasible=not issues,
         reasons=issues,
@@ -135,6 +149,8 @@ def evaluate(
             exact = (total, heat, cost)
     if emission_spec is not None:
         result["emission"] = emission_summary
+    if combustion_spec is not None:
+        result["combustion"] = combustion_summary
     return result, exact
 
 
@@ -148,18 +164,22 @@ def _run_comparison(
     max_std=None,
     emission_spec=None,
     emission_provenance=None,
+    combustion_spec=None,
+    combustion_provenance=None,
 ):
     res_a, exact_a = evaluate(
-        request.plan_a, batches, request, assays, prices, max_std, emission_spec
+        request.plan_a, batches, request, assays, prices, max_std, emission_spec, combustion_spec
     )
     res_b, exact_b = evaluate(
-        request.plan_b, batches, request, assays, prices, max_std, emission_spec
+        request.plan_b, batches, request, assays, prices, max_std, emission_spec, combustion_spec
     )
     payload = dict(scenario=request.model_dump(exclude_none=True), plan_a=res_a, plan_b=res_b)
     if prices is not None:
         payload["cost_comparison"] = compare_exact_costs(exact_a, exact_b, tax_scope, delivery_scope)
     if emission_provenance is not None:
         payload["emission_standard"] = emission_provenance
+    if combustion_provenance is not None:
+        payload["combustion_provenance"] = combustion_provenance
     return payload
 
 
@@ -170,6 +190,11 @@ def compare(request: Comparison, db: Session = Depends(get_db), _=Depends(get_cu
         limit_so2, emission_prov = resolve_emission_limit(request.emission_control)
         emission_spec = (request.emission_control, limit_so2)
     ids = {p.batch_id for p in request.plan_a + request.plan_b}
+    combustion_spec = combustion_prov = None
+    if request.combustion_control is not None:
+        vol_map = build_volatile_map(request.combustion_control, ids, None)
+        comb_ctx, combustion_prov = resolve_combustion_context(request.combustion_control)
+        combustion_spec = (request.combustion_control, vol_map, comb_ctx)
     batches = {b.id: b for b in db.query(StockIn).filter(StockIn.id.in_(ids)).all()}
     prices = max_std = tax_scope = delivery_scope = None
     if request.pricing is not None:
@@ -180,7 +205,17 @@ def compare(request: Comparison, db: Session = Depends(get_db), _=Depends(get_cu
             max_std = Decimal(str(request.pricing.maximum_std_coal_cny_per_tonne))
     return api_response(
         data=_run_comparison(
-            request, batches, None, prices, tax_scope, delivery_scope, max_std, emission_spec, emission_prov
+            request,
+            batches,
+            None,
+            prices,
+            tax_scope,
+            delivery_scope,
+            max_std,
+            emission_spec,
+            emission_prov,
+            combustion_spec,
+            combustion_prov,
         )
     )
 
@@ -204,6 +239,12 @@ def compare_lab(request: LabComparison, db: Session = Depends(get_db), _=Depends
         limit_so2, emission_prov = resolve_emission_limit(request.emission_control)
         emission_spec = (request.emission_control, limit_so2)
     assays = read_assays(request.links)
+    used_ids = {p.batch_id for p in request.plan_a + request.plan_b}
+    combustion_spec = combustion_prov = None
+    if request.combustion_control is not None:
+        vol_map = build_volatile_map(request.combustion_control, used_ids, assays)
+        comb_ctx, combustion_prov = resolve_combustion_context(request.combustion_control)
+        combustion_spec = (request.combustion_control, vol_map, comb_ctx)
     batches = {b.id: b for b in db.query(StockIn).filter(StockIn.id.in_(list(assays))).all()}
     prices = max_std = tax_scope = delivery_scope = None
     if request.pricing is not None:
@@ -213,7 +254,17 @@ def compare_lab(request: LabComparison, db: Session = Depends(get_db), _=Depends
         if request.pricing.maximum_std_coal_cny_per_tonne is not None:
             max_std = Decimal(str(request.pricing.maximum_std_coal_cny_per_tonne))
     payload = _run_comparison(
-        request, batches, assays, prices, tax_scope, delivery_scope, max_std, emission_spec, emission_prov
+        request,
+        batches,
+        assays,
+        prices,
+        tax_scope,
+        delivery_scope,
+        max_std,
+        emission_spec,
+        emission_prov,
+        combustion_spec,
+        combustion_prov,
     )
     payload["source_instance"] = settings.QUALITY_SOURCE_INSTANCE
     payload["measurements"] = [
@@ -237,6 +288,7 @@ class ProcurementCostComparison(BaseModel):
     order_links: Annotated[list[OrderCostLink], Field(min_length=1, max_length=20)]
     links: Annotated[list[LabLink], Field(min_length=1, max_length=20)] | None = None
     emission_control: EmissionControl | None = None
+    combustion_control: CombustionControl | None = None
 
     @model_validator(mode="after")
     def validate_links_and_totals(self):
@@ -275,6 +327,11 @@ def compare_cost(
     used_ids = {p.batch_id for p in request.plan_a + request.plan_b}
     batches = {b.id: b for b in db.query(StockIn).filter(StockIn.id.in_(used_ids)).all()}
     assays = read_assays(request.links) if request.quality_basis == "factory_assay" else None
+    combustion_spec = combustion_prov = None
+    if request.combustion_control is not None:
+        vol_map = build_volatile_map(request.combustion_control, used_ids, assays)
+        comb_ctx, combustion_prov = resolve_combustion_context(request.combustion_control)
+        combustion_spec = (request.combustion_control, vol_map, comb_ctx)
     prices, order_quotes = read_procurement_prices(request.order_links, batches)
     max_std = (
         Decimal(str(request.maximum_std_coal_cny_per_tonne))
@@ -291,6 +348,8 @@ def compare_cost(
         max_std,
         emission_spec,
         emission_prov,
+        combustion_spec,
+        combustion_prov,
     )
     payload["procurement_source_instance"] = settings.PROCUREMENT_SOURCE_INSTANCE
     payload["order_quotes"] = order_quotes
