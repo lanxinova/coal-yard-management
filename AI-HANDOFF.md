@@ -8,13 +8,15 @@
 
 ## 业务链路
 
-入场 → 出库和剩余量 → 盘点 → 同库存快照配煤比较，可关联入厂化验与同口径燃料成本（原煤吨价 / 标煤单价）。
+入场 → 出库和剩余量 → 盘点 → 滚动库存预测（标注假设与缺数）与只读引用出入库单的现场作业记录（避免二次扣账） → 同库存快照配煤比较（库存 / 热值 / 标煤单价 / 净烟气 SO₂）。
 
 ## 源码入口
 
 - [backend/app/api/stock_in.py](backend/app/api/stock_in.py)
 - [backend/app/api/stock_out.py](backend/app/api/stock_out.py)
 - [backend/app/api/stocktake.py](backend/app/api/stocktake.py)
+- [backend/app/api/forecast_ops.py](backend/app/api/forecast_ops.py)
+- [backend/app/services/forecast.py](backend/app/services/forecast.py)
 - [backend/app/api/blend.py](backend/app/api/blend.py)
 - [backend/app/services/blend_lab.py](backend/app/services/blend_lab.py)
 - [backend/app/services/blend_cost.py](backend/app/services/blend_cost.py)
@@ -32,7 +34,7 @@
 
 ```bash
 cd backend
-python -m pytest -q tests/test_blend.py tests/test_stockout_evidence.py tests/test_yard_quantity.py
+python -m pytest -q tests/test_blend.py tests/test_stockout_evidence.py tests/test_yard_quantity.py tests/test_forecast_and_operations.py
 ```
 
 界面改动在 `frontend/` 运行 `npm ci && npm run build`。交接时保存实际 SHA、复跑结果与未覆盖边界。演示和验证使用虚构数据。
