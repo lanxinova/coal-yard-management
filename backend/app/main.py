@@ -14,11 +14,12 @@ from app.models.stock_out import StockOut
 from app.models.inventory_snapshot import InventorySnapshot
 from app.models.stocktake import Stocktake
 from app.models.temperature import TemperatureReading
+from app.models.yard_operation import YardOperationLog
 from app.api import auth, yards, stock_in, stock_out, stocktake, dashboard, temperature
-from app.api import blend
+from app.api import blend, forecast_ops
 from app.api.deps import hash_password
 
-_ = (User, CoalYard, StockIn, StockOut, InventorySnapshot, Stocktake, TemperatureReading)
+_ = (User, CoalYard, StockIn, StockOut, InventorySnapshot, Stocktake, TemperatureReading, YardOperationLog)
 
 
 def _create_default_users(db) -> None:
@@ -86,6 +87,7 @@ app.include_router(stock_out.router)
 app.include_router(stocktake.router)
 app.include_router(dashboard.router)
 app.include_router(temperature.router)
+app.include_router(forecast_ops.router)
 
 
 @app.get("/health", tags=["系统"])

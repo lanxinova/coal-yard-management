@@ -196,3 +196,8 @@ fuel-procurement（订单履约与单价） + coal-quality-monitor（入厂化�
 ### 净烟气 SO₂ 折算排放约束与环保标准联动（PP-060）
 
 配煤比较支持可选 `emission_control`，按 `6.0%` 基准氧干烟气物料衡算校核脱硫（FGD）入口与出口 `SO₂` 折算浓度（`mg/Nm³`）：既可由调用人声明限值（`operator_declared_limit`，如超低排放 `35 mg/Nm³`），也可配置 `EMISSION_MONITORING_URL`、`EMISSION_READ_TOKEN`、`EMISSION_SOURCE_INSTANCE` 按标准编码核验现行 `6%` 基准氧排放标准（自动拒绝 `15%` 燃机基准氧或停用标准）。预计出口浓度超限时标记方案不可行。
+
+### 滚动库存预测与防二次扣账煤场作业记录（PP-134）
+
+- `POST /api/forecast/simulate`：按当前账面期初批次库存（同煤种多批次千分吨 `Decimal` 汇总）及调用方输入的模拟到货、模拟日耗推演滚动库存曲线，显式输出模拟假设（`assumptions`）与缺数项（`missing_data`，如缺失煤质指标或未填日耗日期），支持零消耗情景与断档缺口预警，不改动真实库存。
+- `POST /api/operations` 与 `GET /api/operations`：登记归垛、取煤上仓、翻堆散热、压实等现场作业记录时强制只读引用既有入场单（`stockin_id`）或已核准出场单（`stockout_id`），校验批次归属与吨数上限，严禁二次扣减或增加账面库存。
