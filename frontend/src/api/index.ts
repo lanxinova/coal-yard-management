@@ -7,7 +7,7 @@ import type {
   InOutTrendItem, AgingAlertItem, InventoryHistoryItem,
   TemperatureReading, TempTrendItem, TemperatureSource,
   BlendingAdviceItem,
-  BlendPortionInput, BlendBatchQuoteInput, BlendCompareResponse,
+  BlendPortionInput, BlendBatchQuoteInput, BlendBatchVolatileInput, BlendCompareResponse,
 } from '../types'
 
 const api = axios.create({ baseURL: '/api', timeout: 15000 })
@@ -169,6 +169,20 @@ export const blendApi = {
       fgd_efficiency_pct: number
       dry_flue_gas_nm3_per_kg: number
       limit_so2_mg_nm3: number
+      assumption_evidence: string
+    }
+    combustion_control?: {
+      volatile_basis: 'operator_declared_vdaf'
+      window_basis: 'operator_declared_window'
+      nox_limit_basis: 'operator_declared_limit'
+      reference_o2_pct: 6.0
+      load_mw: number
+      capacity_mw: number
+      planned_flue_o2_pct: number
+      minimum_vdaf_pct: number
+      scr_efficiency_pct: number
+      limit_nox_mg_nm3: number
+      volatile_quotes: BlendBatchVolatileInput[]
       assumption_evidence: string
     }
   }) => api.post<unknown, ApiResponse<BlendCompareResponse>>('/blends/compare', data),

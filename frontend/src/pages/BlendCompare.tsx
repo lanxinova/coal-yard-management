@@ -6,7 +6,7 @@ import {
 import { PlusOutlined, DeleteOutlined, CalculatorOutlined } from '@ant-design/icons'
 import { blendApi, stockInApi } from '../api'
 import type {
-  BlendBatchQuoteInput, BlendCompareResponse, BlendPlanEvaluation,
+  BlendBatchQuoteInput, BlendBatchVolatileInput, BlendCompareResponse, BlendPlanEvaluation,
   BlendPortionInput, StockIn,
 } from '../types'
 
@@ -19,9 +19,17 @@ export default function BlendCompare() {
   const [maxSulfur, setMaxSulfur] = useState<number>(1.2)
   const [enableCost, setEnableCost] = useState(true)
   const [enableEmission, setEnableEmission] = useState(true)
+  const [enableCombustion, setEnableCombustion] = useState(true)
   const [fgdEff, setFgdEff] = useState<number>(98.8)
   const [so2Limit, setSo2Limit] = useState<number>(35)
   const [flueGasVol, setFlueGasVol] = useState<number>(5.5)
+  const [loadMw, setLoadMw] = useState<number>(260)
+  const [capMw, setCapMw] = useState<number>(600)
+  const [plannedO2, setPlannedO2] = useState<number>(4.2)
+  const [minVdaf, setMinVdaf] = useState<number>(22)
+  const [scrEff, setScrEff] = useState<number>(86)
+  const [noxLimit, setNoxLimit] = useState<number>(50)
+  const [volatiles, setVolatiles] = useState<Record<number, number>>({})
   const [taxScope, setTaxScope] = useState<'tax_included' | 'tax_excluded'>('tax_included')
   const [deliveryScope, setDeliveryScope] = useState<'arrival_plant' | 'departure_port'>('arrival_plant')
   const [maxStdCoalPrice, setMaxStdCoalPrice] = useState<number | null>(880)
@@ -47,13 +55,16 @@ export default function BlendCompare() {
           { batch_id: b2.id, tonnes: Number((safeQty - half).toFixed(3)) },
         ])
         const initQuotes: Record<number, { price: number; evidence: string }> = {}
+        const initVols: Record<number, number> = {}
         for (const item of valid) {
           initQuotes[item.id] = {
             price: item.calorific_value && item.calorific_value >= 5000 ? 660 : 520,
             evidence: item.order_no ? `模拟订单 ${item.order_no} 同口径结算` : '模拟含税到厂报价单',
           }
+          initVols[item.id] = item.coal_type.includes('贫') || item.coal_type.includes('无烟') ? 16.5 : 31.0
         }
         setQuotes(initQuotes)
+        setVolatiles(initVols)
       }
     }).catch(() => {
       message.error('读取可用入场批次失败')
@@ -99,6 +110,26 @@ export default function BlendCompare() {
               dry_flue_gas_nm3_per_kg: flueGasVol,
               limit_so2_mg_nm3: so2Limit,
               assumption_evidence: '模拟6%基准氧BMCR干烟气量与超低排放限值',
+            }
+          : undefined,
+        combustion_control: enableCombustion
+          ? {
+              volatile_basis: 'operator_declared_vdaf',
+              window_basis: 'operator_declared_window',
+              nox_limit_basis: 'operator_declared_limit',
+              reference_o2_pct: 6.0,
+              load_mw: loadMw,
+              capacity_mw: capMw,
+              planned_flue_o2_pct: plannedO2,
+              minimum_vdaf_pct: minVdaf,
+              scr_efficiency_pct: scrEff,
+              limit_nox_mg_nm3: noxLimit,
+              volatile_quotes: usedBatchIds.map((id): BlendBatchVolatileInput => ({
+                yard_batch_id: id,
+                vdaf_pct: volatiles[id] ?? 28.0,
+                volatile_evidence: '模拟批次干燥无灰基挥发分台账',
+              })),
+              assumption_evidence: '模拟深度调峰稳燃下限与运行氧量—SCR脱硝耦合校核',
             }
           : undefined,
       })
@@ -233,6 +264,20 @@ export default function BlendCompare() {
               </Descriptions.Item>
             </>
           )}
+          {data.combustion && (
+            <>
+              <Descriptions.Item label={`混煤 Vdaf (稳燃下限 ${data.combustion.minimum_vdaf_pct}%)`}>
+                <Text type={data.combustion.flame_stable ? 'success' : 'danger'} strong>
+                  {data.combustion.blend_vdaf_pct.toFixed(2)} %（{data.combustion.load_regime}）
+                </Text>
+              </Descriptions.Item>
+              <Descriptions.Item label={`SCR 出口 NOx (限值 ${data.combustion.limit_nox_mg_nm3})`}>
+                <Text type={data.combustion.nox_margin_mg_nm3 >= 0 ? 'success' : 'danger'} strong>
+                  {data.combustion.emitted_nox_mg_nm3.toFixed(2)} mg/Nm³（氧量 {data.combustion.planned_flue_o2_pct.toFixed(1)}%）
+                </Text>
+              </Descriptions.Item>
+            </>
+          )}
         </Descriptions>
       </Card>
     )
@@ -271,6 +316,10 @@ export default function BlendCompare() {
                 <Text type="secondary">净烟气 SO₂ 排放校核</Text>
                 <Switch checked={enableEmission} onChange={setEnableEmission} checkedChildren="开启" unCheckedChildren="关闭" />
               </Space>
+              <Space direction="vertical" size={4}>
+                <Text type="secondary">稳燃与氧量/NOx 耦合</Text>
+                <Switch checked={enableCombustion} onChange={setEnableCombustion} checkedChildren="开启" unCheckedChildren="关闭" />
+              </Space>
             </Space>
           </Col>
         </Row>
@@ -292,6 +341,56 @@ export default function BlendCompare() {
                 <InputNumber style={{ width: '100%' }} min={1} max={30} step={0.1} precision={3} value={flueGasVol} onChange={(v) => v != null && setFlueGasVol(v)} />
               </Col>
             </Row>
+          </>
+        )}
+
+        {enableCombustion && (
+          <>
+            <Divider orientation="left" plain>锅炉稳燃干燥无灰基挥发分（Vdaf）与氧量 / SCR 脱硝 NOx 耦合边界</Divider>
+            <Row gutter={[16, 12]} style={{ marginBottom: 8 }}>
+              <Col xs={12} md={4}>
+                <Text type="secondary">负荷 (MW)</Text>
+                <InputNumber style={{ width: '100%' }} min={50} max={2000} precision={2} value={loadMw} onChange={(v) => v != null && setLoadMw(v)} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Text type="secondary">额定容量 (MW)</Text>
+                <InputNumber style={{ width: '100%' }} min={50} max={2000} precision={2} value={capMw} onChange={(v) => v != null && setCapMw(v)} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Text type="secondary">运行氧量 (%)</Text>
+                <InputNumber style={{ width: '100%' }} min={1} max={10} step={0.1} precision={2} value={plannedO2} onChange={(v) => v != null && setPlannedO2(v)} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Text type="secondary">稳燃 Vdaf 下限 (%)</Text>
+                <InputNumber style={{ width: '100%' }} min={5} max={50} step={0.5} precision={2} value={minVdaf} onChange={(v) => v != null && setMinVdaf(v)} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Text type="secondary">SCR 脱硝效率 (%)</Text>
+                <InputNumber style={{ width: '100%' }} min={0} max={99.99} step={0.5} precision={2} value={scrEff} onChange={(v) => v != null && setScrEff(v)} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Text type="secondary">NOx 限值 (mg/Nm³)</Text>
+                <InputNumber style={{ width: '100%' }} min={1} max={500} precision={2} value={noxLimit} onChange={(v) => v != null && setNoxLimit(v)} />
+              </Col>
+            </Row>
+            <Space wrap>
+              {usedBatchIds.map((id) => {
+                const batch = batches.find((b) => b.id === id)
+                return (
+                  <InputNumber
+                    key={id}
+                    min={1}
+                    max={80}
+                    step={0.5}
+                    precision={2}
+                    addonBefore={`${batch?.stockin_no || `#${id}`} Vdaf`}
+                    addonAfter="%"
+                    value={volatiles[id] ?? 28.0}
+                    onChange={(v) => v != null && setVolatiles({ ...volatiles, [id]: v })}
+                  />
+                )
+              })}
+            </Space>
           </>
         )}
 

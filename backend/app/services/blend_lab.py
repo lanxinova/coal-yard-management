@@ -26,6 +26,8 @@ class Assay(BaseModel):
     calorific_value_net: Annotated[float, Field(strict=True, gt=0, le=10000)]
     sulfur_content: Percent
     moisture_total: Annotated[float, Field(strict=True, ge=0, lt=100)]
+    volatile_matter: Percent | None = None
+    ash_content: Annotated[float, Field(strict=True, ge=0, lt=100)] | None = None
     measurement_bases: dict[str, str]
     measurement_units: dict[str, str]
 
