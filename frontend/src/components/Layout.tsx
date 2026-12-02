@@ -16,6 +16,7 @@ export default function Layout() {
   const { username, role, logout } = useAuthStore()
 
   const menuItems = [
+    { key: '/evidence-export', label: '出场依据导出' },
     { key: '/dashboard', icon: <DashboardOutlined />, label: '仪表盘' },
     { key: '/yards', icon: <AppstoreOutlined />, label: '煤场堆区' },
     { key: '/stock-in', icon: <ImportOutlined />, label: '入场登记' },
