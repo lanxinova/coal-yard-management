@@ -1,3 +1,4 @@
+import EvidenceExport from './pages/EvidenceExport'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { useAuthStore } from './stores/auth'
 import Layout from './components/Layout'
@@ -28,7 +29,8 @@ export default function App() {
             </PrivateRoute>
           }
         >
-          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route path="evidence-export" element={<EvidenceExport />} />
+              <Route index element={<Navigate to="/dashboard" replace />} />
           <Route path="dashboard" element={<Dashboard />} />
           <Route path="yards" element={<YardList />} />
           <Route path="stock-in" element={<StockInList />} />

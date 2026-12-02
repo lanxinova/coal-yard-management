@@ -189,3 +189,11 @@ export const blendApi = {
 }
 
 export default api
+
+export async function exportStockout(id: number, offset: number, evidence: string) {
+  const response = await api.post<unknown, ApiResponse<unknown>>(`/stock-out/${id}/accounting-evidence`, {
+    offset_minutes: offset,
+    time_evidence: evidence,
+  })
+  return response.data
+}
